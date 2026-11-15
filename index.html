@@ -107,6 +107,23 @@
   .toggle[aria-checked=true]{background:var(--green)}
   .toggle[aria-checked=true]:after{transform:translateX(20px)}
 
+  .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .seg-btn{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+    height:58px;padding:0 6px;border:1px solid var(--line);border-radius:12px;
+    background:#fbfbfd;color:var(--ink);font:inherit;cursor:pointer;
+    transition:background .15s,border-color .15s,color .15s,box-shadow .15s;
+  }
+  .seg-btn:active{background:#f0f0f4}
+  .seg-btn .seg-t{font-size:15px;font-weight:650;line-height:1.1;white-space:nowrap}
+  .seg-btn .seg-s{font-size:11px;color:var(--muted);line-height:1.1}
+  .seg-btn[aria-checked=true]{
+    background:var(--purple);border-color:var(--purple);color:#fff;
+    box-shadow:0 6px 16px rgba(103,59,134,.26);
+  }
+  .seg-btn[aria-checked=true] .seg-s{color:rgba(255,255,255,.82)}
+  .seg-btn:focus-visible{outline:2px solid var(--purple);outline-offset:2px}
+
   .dates{
     display:flex;gap:10px;margin-top:4px;flex-wrap:wrap;
   }
@@ -250,6 +267,20 @@
         </div>
         <button class="toggle" id="t-now" role="switch" aria-checked="true"></button>
       </div>
+      <div class="field" style="margin-top:14px">
+        <label class="lab">Гарантия</label>
+        <div class="seg" id="seg-warranty" role="radiogroup" aria-label="Срок гарантии">
+          <button type="button" class="seg-btn" role="radio" aria-checked="true" data-days="1">
+            <span class="seg-t">1 день</span><span class="seg-s">24 часа</span>
+          </button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" data-days="2">
+            <span class="seg-t">2 дня</span><span class="seg-s">48 часов</span>
+          </button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" data-days="3">
+            <span class="seg-t">3 дня</span><span class="seg-s">72 часа</span>
+          </button>
+        </div>
+      </div>
       <div class="dates">
         <div class="date-box"><div class="k">Начало</div><div class="v" id="v-start">—</div></div>
         <div class="date-box"><div class="k">Окончание</div><div class="v" id="v-exp">—</div></div>
@@ -257,7 +288,7 @@
       <div class="field" id="manual-wrap" style="display:none;margin-top:14px">
         <label class="lab" for="f-start">Начало вручную</label>
         <input id="f-start" type="datetime-local">
-        <div class="hint">Окончание всегда +24 часа от начала.</div>
+        <div class="hint" id="hint-exp">Окончание = начало + 1 день (24 часа).</div>
       </div>
     </section>
 
@@ -373,6 +404,7 @@ const state = {
   barcode: '',
   startMode: 'now',
   manualStart: '',
+  warrantyDays: 1,
   showValidAt: false,
   airport: 'Kathmandu Tribhuvan International Airport',
   qrImg: null
@@ -389,6 +421,20 @@ function fmtDate(d){
   const mm = String(d.getMinutes()).padStart(2, '0');
   return d.getDate() + '-' + MON[d.getMonth()] + '-' + d.getFullYear() + ' ' + h + ':' + mm + ' ' + ap;
 }
+const DAY_MS = 864e5;
+const WARRANTY_OPTIONS = [1, 2, 3];
+
+function warrantyDays(){
+  const n = Number(state.warrantyDays);
+  return WARRANTY_OPTIONS.indexOf(n) >= 0 ? n : 1;
+}
+function warrantyLabel(n){
+  return n + (n === 1 ? ' день' : ' дня');
+}
+function warrantyHoursLabel(n){
+  const h = n * 24;
+  return h + ' ' + (h % 10 === 8 ? 'часов' : 'часа');
+}
 function getDates(){
   let start;
   if (state.startMode === 'now') start = new Date();
@@ -396,7 +442,8 @@ function getDates(){
     start = state.manualStart ? new Date(state.manualStart) : new Date();
     if (isNaN(start.getTime())) start = new Date();
   }
-  return { start, exp: new Date(start.getTime() + 24 * 3600 * 1000) };
+  const days = warrantyDays();
+  return { start, exp: new Date(start.getTime() + days * DAY_MS) };
 }
 
 /* ---------- отрисовка ---------- */
@@ -885,12 +932,35 @@ function updateDateLabels(){
   const d = getDates();
   el('v-start').textContent = fmtDate(d.start);
   el('v-exp').textContent = fmtDate(d.exp);
+  syncWarrantyUI();
+}
+
+function syncWarrantyUI(){
+  const days = warrantyDays();
+  const seg = el('seg-warranty');
+  if (seg) {
+    const btns = seg.querySelectorAll('.seg-btn');
+    for (let i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('aria-checked', String(Number(btns[i].dataset.days) === days));
+    }
+  }
+  const hint = el('hint-exp');
+  if (hint) hint.textContent = 'Окончание = начало + ' + warrantyLabel(days) + ' (' + warrantyHoursLabel(days) + ').';
+}
+
+function setWarranty(days){
+  const n = Number(days);
+  state.warrantyDays = WARRANTY_OPTIONS.indexOf(n) >= 0 ? n : 1;
+  persist();
+  updateDateLabels();
+  scheduleRender();
 }
 
 function persist(){
   try {
     localStorage.setItem('lk_fields', JSON.stringify({
       startMode: state.startMode, manualStart: state.manualStart,
+      warrantyDays: warrantyDays(),
       showValidAt: state.showValidAt, airport: state.airport
     }));
   } catch (e) {}
@@ -901,7 +971,7 @@ function restore(){
     const raw = localStorage.getItem('lk_fields');
     if (!raw) return;
     const o = JSON.parse(raw);
-    ['startMode','manualStart','showValidAt','airport'].forEach(k => {
+    ['startMode','manualStart','warrantyDays','showValidAt','airport'].forEach(k => {
       if (o[k] !== undefined) state[k] = o[k];
     });
     if (!state.manualStart) state.manualStart = toLocalInput(new Date());
@@ -1170,6 +1240,24 @@ function bindUI(){
 
   el('f-start').addEventListener('input', e => { state.manualStart = e.target.value; persist(); scheduleRender(); });
 
+  const seg = el('seg-warranty');
+  seg.addEventListener('click', e => {
+    const b = e.target.closest('.seg-btn');
+    if (!b || !seg.contains(b)) return;
+    setWarranty(b.dataset.days);
+  });
+  seg.addEventListener('keydown', e => {
+    const step = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1
+               : (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const btns = Array.prototype.slice.call(seg.querySelectorAll('.seg-btn'));
+    const i = btns.indexOf(document.activeElement);
+    const next = btns[(i < 0 ? 0 : i + step + btns.length) % btns.length];
+    setWarranty(next.dataset.days);
+    next.focus();
+  });
+
   el('t-valid').addEventListener('click', () => {
     state.showValidAt = !state.showValidAt;
     el('t-valid').setAttribute('aria-checked', String(state.showValidAt));
@@ -1256,6 +1344,7 @@ function applyStateToUI(){
   el('t-valid').setAttribute('aria-checked', String(state.showValidAt));
   el('valid-wrap').style.display = state.showValidAt ? '' : 'none';
   el('f-start').value = state.manualStart || toLocalInput(new Date());
+  syncWarrantyUI();
 }
 
 /* ---------- старт ---------- */
