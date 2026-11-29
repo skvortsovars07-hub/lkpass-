@@ -128,7 +128,7 @@
   .toggle[aria-checked=true]::before{background:var(--accent)}
   .toggle[aria-checked=true]::after{transform:translateX(24px)}
 
-  .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
   .seg-btn{
     display:grid;place-content:center;gap:2px;min-height:52px;padding:5px;
     border:1px solid var(--line);border-radius:7px;background:var(--paper);
@@ -228,6 +228,9 @@
   .sheet-name{font-size:.875rem;font-weight:650;margin-top:10px;text-align:center;overflow-wrap:anywhere}
   .sheet-note{font-size:.8125rem;color:var(--muted);margin-top:6px;text-align:center}
 
+  @media (max-width:359px){
+    .seg{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
   @media (max-width:479px){
     .header-inner{flex-wrap:wrap;column-gap:12px;row-gap:6px}
     .preview-link{margin-inline-start:54px;min-height:44px}
@@ -303,6 +306,7 @@
           <div class="row" id="qi-dates" style="display:none"></div>
           <div class="raw" id="qi-raw"></div>
           <div class="acts">
+            <button type="button" class="btn-ghost" id="qi-name-apply" hidden>Вставить имя</button>
             <button class="btn-ghost" id="qi-apply">Подставить номер</button>
             <button class="btn-ghost" id="qi-dates-apply">Взять даты из QR</button>
           </div>
@@ -330,6 +334,9 @@
         <div class="seg" id="seg-warranty" role="radiogroup" aria-label="Срок гарантии">
           <button type="button" class="seg-btn" role="radio" aria-checked="true" data-days="1">
             <span class="seg-t">1 день</span><span class="seg-s">24 часа</span>
+          </button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" data-days="1.5">
+            <span class="seg-t">1,5 дня</span><span class="seg-s">36 часов</span>
           </button>
           <button type="button" class="seg-btn" role="radio" aria-checked="false" data-days="2">
             <span class="seg-t">2 дня</span><span class="seg-s">48 часов</span>
@@ -507,18 +514,18 @@ function fmtDate(d){
   return d.getDate() + '-' + MON[d.getMonth()] + '-' + d.getFullYear() + ' ' + time;
 }
 const DAY_MS = 864e5;
-const WARRANTY_OPTIONS = [1, 2, 3];
+const WARRANTY_OPTIONS = [1, 1.5, 2, 3];
 
 function warrantyDays(){
   const n = Number(state.warrantyDays);
   return WARRANTY_OPTIONS.indexOf(n) >= 0 ? n : 1;
 }
 function warrantyLabel(n){
-  return n + (n === 1 ? ' день' : ' дня');
+  return String(n).replace('.', ',') + (n === 1 ? ' день' : ' дня');
 }
 function warrantyHoursLabel(n){
   const h = n * 24;
-  return h + ' ' + (h % 10 === 8 ? 'часов' : 'часа');
+  return h + ' ' + (h % 10 >= 5 ? 'часов' : 'часа');
 }
 function getDates(){
   let start;
@@ -1159,7 +1166,7 @@ function setQr(item){
 /* ---------- распознавание QR ---------- */
 let qrParsed = null;
 let loadPromise = Promise.resolve();
-const lastAuto = { name: '', barcode: '' };
+const lastAuto = { barcode: '' };
 
 function queueFile(file){
   if (!file) return;
@@ -1264,13 +1271,17 @@ function parseQrText(text){
     out.start = times[0];
     out.exp = times[1] || new Date(times[0].getTime() + 864e5);
   }
-  const skip = { APT: 1, LS: 1, LK: 1 };
-  const cands = parts.filter(s =>
-    s && s.length > 2 && /[A-Za-z\u0410-\u044F]/.test(s) && !skip[s] && s !== out.barcode
-  );
-  out.name = (cands.filter(s => s.indexOf(' ') > 0).sort((a, b) => b.length - a.length)[0] ||
-              cands.filter(s => !/^\d/.test(s)).sort((a, b) => b.length - a.length)[0] || '').trim();
+  const skip = new Set(['APT', 'LS', 'LK']);
+  const candidates = parts.map(s => s.trim().replace(/\s+/g, ' '))
+    .filter(s => s.length > 2 && !skip.has(s.toUpperCase()) &&
+      /^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*)*$/u.test(s))
+    .sort((a, b) => b.length - a.length);
+  out.name = candidates.find(s => s.includes(' ')) || candidates[0] || '';
   return out;
+}
+
+function formatQrName(name){
+  return name.toLowerCase().replace(/(^|[ '’-])\p{L}/gu, part => part.toUpperCase());
 }
 
 function setInfoRow(id, label, value){
@@ -1286,6 +1297,7 @@ function setInfoRow(id, label, value){
 function showQrInfo(parsed, source){
   const box = el('qr-info');
   box.style.display = '';
+  el('qi-name-apply').hidden = !parsed?.name;
   if (!parsed) {
     box.classList.add('qr-warn');
     el('qr-info-hd').textContent = 'QR не распознан — вставлена картинка целиком';
@@ -1299,7 +1311,7 @@ function showQrInfo(parsed, source){
   }
   box.classList.remove('qr-warn');
   el('qr-info-hd').textContent = source === 'text' ? 'Код разобран из текста' : 'QR распознан и вырезан';
-  setInfoRow('qi-name', 'Имя в коде (вводится вручную)', parsed.name);
+  setInfoRow('qi-name', 'Имя в коде', parsed.name);
   setInfoRow('qi-code', 'Номер', parsed.barcode);
   updateQrDateLabel(parsed);
   el('qi-raw').textContent = 'Данные кода: ' + parsed.raw;
@@ -1307,12 +1319,16 @@ function showQrInfo(parsed, source){
   el('qi-dates-apply').style.display = parsed.start ? '' : 'none';
 }
 
+function clearQrInfo(){
+  qrParsed = null;
+  el('qr-info').style.display = 'none';
+}
+
 function updateQrDateLabel(parsed){
   setInfoRow('qi-dates', 'В коде', parsed?.start ? fmtDate(parsed.start) + ' → ' + fmtDate(parsed.exp) : '');
 }
 
 function applyParsed(force){
-  // имя намеренно НЕ подставляем: его всегда вводит оператор
   if (!qrParsed || !qrParsed.barcode) return;
   const f = el('f-barcode');
   if (force || !f.value.trim() || f.value.trim() === lastAuto.barcode) {
@@ -1417,11 +1433,16 @@ function bindUI(){
   el('file-qr').addEventListener('change', e => { queueFile(e.target.files[0]); e.target.value = ''; });
   el('file-cam').addEventListener('change', e => { queueFile(e.target.files[0]); e.target.value = ''; });
   el('btn-qr-clear').addEventListener('click', () => {
-    qrParsed = null;
+    clearQrInfo();
     setQr(null);
-    el('qr-info').style.display = 'none';
   });
 
+  el('qi-name-apply').addEventListener('click', () => {
+    if (!qrParsed?.name) return;
+    state.name = formatQrName(qrParsed.name);
+    el('f-name').value = state.name;
+    scheduleRender();
+  });
   el('qi-apply').addEventListener('click', () => applyParsed(true));
   el('qi-dates-apply').addEventListener('click', () => {
     if (!qrParsed || !qrParsed.start) return;
@@ -1445,19 +1466,24 @@ function bindUI(){
   });
 
   let codeTimer = 0;
+  let textParsed = null;
   el('f-code').addEventListener('input', e => {
     const v = e.target.value.trim();
     clearTimeout(codeTimer);
+    if (v || (textParsed && qrParsed === textParsed)) clearQrInfo();
     if (!v) return;
     codeTimer = setTimeout(() => {
-      const p = parseQrText(v);
-      qrParsed = p;
-      showQrInfo(p, 'text');
+      textParsed = parseQrText(v);
+      qrParsed = textParsed;
+      showQrInfo(qrParsed, 'text');
       applyParsed(false);
     }, 250);
   });
 
   el('btn-reset').addEventListener('click', () => {
+    clearTimeout(codeTimer);
+    clearQrInfo();
+    el('f-code').value = '';
     state.name = ''; state.barcode = '';
     el('f-name').value = ''; el('f-barcode').value = '';
     setQr(null); persist(); scheduleRender();
