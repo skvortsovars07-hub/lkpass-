@@ -138,6 +138,20 @@
   .seg-btn .seg-s{font-size:.75rem;color:var(--muted)}
   .seg-btn[aria-checked=true]{background:#eaf2f8;border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
   fieldset{margin:0;padding:0;border:0;min-inline-size:0}
+  .guest-options{
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:6px;
+  }
+  .guest-options label{position:relative;cursor:pointer}
+  .guest-options input{position:absolute;width:1px;height:1px;margin:0;opacity:0}
+  .guest-options span{
+    display:grid;place-items:center;min-height:44px;padding:4px;
+    border:1px solid var(--line);border-radius:7px;background:var(--paper);
+    text-align:center;font-size:.8125rem;font-weight:650;
+  }
+  .guest-options label:hover span{border-color:var(--accent)}
+  .guest-options input:checked + span{border-color:var(--accent);color:#fff;background:var(--accent)}
+  .guest-options input:focus-visible + span{outline:2px solid var(--accent);outline-offset:2px}
+  .guest-names:not(:empty){margin-top:12px}
   .time-format{margin-bottom:12px}
   .time-options{
     display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;
@@ -284,6 +298,22 @@
         <label class="lab" for="f-name">Имя владельца</label>
         <input id="f-name" type="text" autocapitalize="words" autocomplete="off" spellcheck="false" placeholder="Как в билете">
       </div>
+      <fieldset class="field">
+        <legend class="lab">Количество гостей</legend>
+        <div class="guest-options" id="guest-options">
+          <label><input type="radio" name="guest-count" value="0" checked><span>Без гостей</span></label>
+          <label><input type="radio" name="guest-count" value="1"><span>1 гость</span></label>
+          <label><input type="radio" name="guest-count" value="2"><span>2 гостя</span></label>
+          <label><input type="radio" name="guest-count" value="3"><span>3 гостя</span></label>
+          <label><input type="radio" name="guest-count" value="4"><span>4 гостя</span></label>
+          <label><input type="radio" name="guest-count" value="5"><span>5 гостей</span></label>
+          <label><input type="radio" name="guest-count" value="6"><span>6 гостей</span></label>
+          <label><input type="radio" name="guest-count" value="7"><span>7 гостей</span></label>
+          <label><input type="radio" name="guest-count" value="8"><span>8 гостей</span></label>
+          <label><input type="radio" name="guest-count" value="9"><span>9 гостей</span></label>
+        </div>
+        <div class="guest-names" id="guest-names"></div>
+      </fieldset>
       <div class="field">
         <label class="lab" for="f-barcode">Номер штрихкода</label>
         <input id="f-barcode" type="text" inputmode="numeric" autocomplete="off" spellcheck="false">
@@ -381,14 +411,15 @@
       <h2>Блок «Valid At»</h2>
       <div class="switch">
         <div>
-          <div class="txt" id="valid-label">Показывать аэропорт</div>
+          <div class="txt" id="valid-label">Показывать блок Valid At</div>
           <div class="sub">Если выключено — блок полностью убирается</div>
         </div>
-        <button type="button" class="toggle" id="t-valid" role="switch" aria-checked="false" aria-labelledby="valid-label"></button>
+        <button type="button" class="toggle" id="t-valid" role="switch" aria-checked="true" aria-labelledby="valid-label"></button>
       </div>
-      <div class="field" id="valid-wrap" style="display:none;margin-top:14px">
-        <label class="lab" for="f-airport">Аэропорт (вторая строка)</label>
-        <input id="f-airport" type="text" autocomplete="off" spellcheck="false" placeholder="Kathmandu Tribhuvan International Airport">
+      <div class="field" id="valid-wrap" style="margin-top:14px">
+        <label class="lab" for="f-airport">Название аэропорта</label>
+        <input id="f-airport" type="text" autocomplete="off" spellcheck="false" placeholder="Dubai International Airport" aria-describedby="airport-hint">
+        <div class="hint" id="airport-hint">Блок появится после ввода названия аэропорта.</div>
       </div>
     </section>
 
@@ -468,15 +499,14 @@ const P = {
     { label: 'Start date',               labelY: 489.59, valueY: 466.37, key: 'start' },
     { label: 'Expiry date',              labelY: 440.72, valueY: 417.50, key: 'expiry' }
   ],
-  validAt: { labelY: 391.85, l1Y: 368.63, l2Y: 345.41 },
+  validAt: { labelY: 391.85, loungesY: 368.63, airportY: 345.41, statementY: 322.19 },
   cond: {
     headX: 37.98, headY: 245.08, headSize: 16.5,
     dotX: 46.95, textX: 68.05, size: 10.5,
     lines: [
       { y: 222.88, t: ['The name above must match the boarding pass'] },
       { y: 200.68, t: ['Subject to lounge space availability.'] },
-      { y: 178.48, t: ['This LoungeKey code does not permit additional guests into the lounge'] },
-      { y: 156.28, t: ['The LoungeKey code may be accepted on a mobile device (i.e. smartphone or tablet) as long as it is',
+      { y: 178.48, t: ['The LoungeKey code may be accepted on a mobile device (i.e. smartphone or tablet) as long as it is',
                        'clear. If barcode is unclear, manually type in the Barcode Reference Number above.'] }
     ],
     providedY: 102.3
@@ -485,17 +515,21 @@ const P = {
 
 const FONT = 'Arial,"Helvetica Neue",Helvetica,sans-serif';
 const MAXW = 520;
+const NAME_FONT_SIZE = 18;
+const LOUNGE_OPTIONS_STATEMENT = 'This pass is valid for all available lounge options';
 
 /* ---------- состояние ---------- */
 const state = {
   name: '',
+  guestCount: 0,
+  guestNames: [],
   barcode: '',
   startMode: 'now',
   manualStart: '',
   timeFormat: '24',
   warrantyDays: 1,
-  showValidAt: false,
-  airport: 'Kathmandu Tribhuvan International Airport',
+  showValidAt: true,
+  airport: '',
   qrImg: null
 };
 
@@ -570,8 +604,42 @@ function qrScaled(src, targetPx) {
 function drawPass(ctx, scale, data, ast){
   const H = P.H;
   const Y = v => H - v;
+  const guestCount = data.guestNames.length;
+  const roomy = guestCount <= 6 || !data.validAt;
+  const nameBlockOffset = Math.max(0, guestCount - 7) * 6;
+  const firstGuestY = (roomy ? 511 : 514) + nameBlockOffset;
+  const guestLineStep = roomy ? 22 : 20;
+  const detailsLabelY = firstGuestY - (guestCount - 1) * guestLineStep - (roomy ? 26 : 23);
+  const detailStep = roomy ? 42 : guestCount === 7 ? 38 : 34;
+  const detailValueOffset = roomy ? 19 : 17;
+  const validLineStep = roomy ? 20 : 18;
+  const guestValidAtY = detailsLabelY - (P.rows.length - 1) * detailStep;
+  const validAt = guestCount ? {
+    labelY: guestValidAtY,
+    loungesY: guestValidAtY - validLineStep,
+    airportY: guestValidAtY - 2 * validLineStep,
+    statementY: guestValidAtY - 3 * validLineStep
+  } : P.validAt;
+  const lastDetailY = data.validAt
+    ? validAt.statementY
+    : guestValidAtY + detailStep - detailValueOffset;
+  const detailFontSize = guestCount ? 16 : 18;
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
+  // Сохраняем исходный наклон и оставляем место под последней строкой.
+  const [bandRightX, originalBandRightY] = P.band[2];
+  const [bandLeftX, originalBandLeftY] = P.band[3];
+  const bandRise = originalBandLeftY - originalBandRightY;
+  const bandSlope = bandRise / (bandRightX - bandLeftX);
+  const lastDetail = data.validAt ? LOUNGE_OPTIONS_STATEMENT : data.expiry;
+  const lastDetailWeight = data.validAt ? 400 : 700;
+  ctx.font = lastDetailWeight + ' ' + detailFontSize + 'px ' + FONT;
+  const lastDetailLeft = P.cx - Math.min(MAXW, ctx.measureText(lastDetail).width) / 2;
+  const textClearanceY = lastDetailY - 13 + (lastDetailLeft - bandLeftX) * bandSlope;
+  const bandLeftY = guestCount || data.validAt ? Math.min(originalBandLeftY, textClearanceY) : originalBandLeftY;
+  const bandRightY = bandLeftY - bandRise;
+
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, P.W, H);
 
@@ -586,8 +654,8 @@ function drawPass(ctx, scale, data, ast){
   ctx.beginPath();
   ctx.moveTo(P.band[0][0], Y(P.band[0][1]));
   ctx.lineTo(P.band[1][0], Y(P.band[1][1]));
-  ctx.lineTo(P.band[2][0], Y(P.band[2][1]));
-  ctx.lineTo(P.band[3][0], Y(P.band[3][1]));
+  ctx.lineTo(bandRightX, Y(bandRightY));
+  ctx.lineTo(bandLeftX, Y(bandLeftY));
   ctx.closePath();
   ctx.fillStyle = P.purple;
   ctx.fill();
@@ -614,34 +682,57 @@ function drawPass(ctx, scale, data, ast){
   // строки
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  for (const row of P.rows) {
-    drawText(ctx, row.label, P.cx, row.labelY, 18, 400, '#fff', MAXW, 1);
-    drawText(ctx, data[row.key] || '', P.cx, row.valueY, 18, 700, '#fff', MAXW, 2);
+  for (const [index, row] of P.rows.entries()) {
+    const compact = guestCount > 0 && index > 0;
+    const nameOffset = index === 0 ? nameBlockOffset : 0;
+    const labelY = compact ? detailsLabelY - (index - 1) * detailStep : row.labelY + nameOffset;
+    const valueY = compact ? labelY - detailValueOffset : row.valueY + nameOffset;
+    const fontSize = compact ? detailFontSize : NAME_FONT_SIZE;
+    drawText(ctx, row.label, P.cx, labelY, fontSize, 400, '#fff', MAXW, 1);
+    drawText(ctx, data[row.key] || '', P.cx, valueY, fontSize, 700, '#fff', MAXW, compact ? 1 : 2);
+  }
+
+  if (guestCount) {
+    drawText(ctx, 'Guest list', P.cx, 535 + nameBlockOffset, NAME_FONT_SIZE, 400, '#fff', MAXW, 1);
+    data.guestNames.forEach((name, index) => {
+      drawText(ctx, name, P.cx, firstGuestY - index * guestLineStep, NAME_FONT_SIZE, 700, '#fff', MAXW, 1);
+    });
   }
 
   // Valid At (по желанию)
   if (data.validAt) {
-    drawText(ctx, 'Valid At:', P.cx, P.validAt.labelY, 18, 400, '#fff', MAXW, 1);
-    drawText(ctx, 'LoungeKey participating lounges at', P.cx, P.validAt.l1Y, 18, 700, '#fff', MAXW, 1);
-    drawText(ctx, data.airport, P.cx, P.validAt.l2Y, 18, 700, '#fff', MAXW, 1);
+    drawText(ctx, 'Valid At:', P.cx, validAt.labelY, detailFontSize, 400, '#fff', MAXW, 1);
+    drawText(ctx, 'LoungeKey participating lounges at', P.cx, validAt.loungesY, detailFontSize, 700, '#fff', MAXW, 1);
+    drawText(ctx, data.airport, P.cx, validAt.airportY, detailFontSize, 700, '#fff', MAXW, 1);
+    drawText(ctx, LOUNGE_OPTIONS_STATEMENT, P.cx, validAt.statementY, detailFontSize, 400, '#fff', MAXW, 1);
   }
 
   // условия
-  drawText(ctx, 'Summary of conditions', P.cond.headX, P.cond.headY, P.cond.headSize, 400, P.purple, 0, 1, 'left');
+  const conditionsHeadY = Math.min(P.cond.headY, bandRightY + 40);
+  const compactConditions = conditionsHeadY < P.cond.headY;
+  const conditionWrapStep = compactConditions ? 13 : 18;
+  let providedY = P.cond.providedY;
+  drawText(ctx, 'Summary of conditions', P.cond.headX, conditionsHeadY, P.cond.headSize, 400, P.purple, 0, 1, 'left');
   ctx.fillStyle = '#141416';
-  for (const line of P.cond.lines) {
-    const cy = Y(line.y + 1.2);
+  for (const [index, line] of P.cond.lines.entries()) {
+    const lineY = compactConditions ? conditionsHeadY - 18 - index * 16 : line.y;
+    const cy = Y(lineY + 1.2);
     ctx.beginPath();
     ctx.arc(P.cond.dotX, cy, 2.35, 0, Math.PI * 2);
     ctx.fill();
     line.t.forEach((t, i) => {
-      drawText(ctx, t, P.cond.textX, line.y - i * 18, P.cond.size, 400, P.body, 0, 1, 'left');
+      const textY = lineY - i * conditionWrapStep;
+      drawText(ctx, t, P.cond.textX, textY, P.cond.size, 400, P.body, 0, 1, 'left');
+      providedY = Math.min(providedY, textY - 13);
     });
   }
 
-  drawText(ctx, 'Provided by:', 297.5, P.cond.providedY, 10.5, 400, '#141416', 0, 1, 'center');
+  drawText(ctx, 'Provided by:', 297.5, providedY, 10.5, 400, '#141416', 0, 1, 'center');
 
-  if (ast.logo) ctx.drawImage(ast.logo, P.logoBottom.x, P.logoBottom.y, P.logoBottom.w, P.logoBottom.h);
+  if (ast.logo) {
+    const logoY = Math.max(P.logoBottom.y, Y(providedY - 5));
+    ctx.drawImage(ast.logo, P.logoBottom.x, logoY, P.logoBottom.w, P.logoBottom.h);
+  }
 
   ctx.restore();
 }
@@ -699,13 +790,15 @@ let previewScale = 1;
 
 function buildData(){
   const d = getDates();
+  const airport = state.airport.trim();
   return {
     name: state.name.trim(),
+    guestNames: state.guestNames.slice(0, state.guestCount).map(name => name.trim()).filter(Boolean),
     barcode: state.barcode.trim(),
     start: fmtDate(d.start),
     expiry: fmtDate(d.exp),
-    validAt: state.showValidAt,
-    airport: state.airport.trim()
+    validAt: state.showValidAt && Boolean(airport),
+    airport
   };
 }
 
@@ -1373,8 +1466,40 @@ async function loadFile(file){
   scheduleRender();
 }
 
+function syncGuestNames(){
+  el('guest-options').querySelector('[value="' + state.guestCount + '"]').checked = true;
+  const fields = el('guest-names');
+  while (fields.childElementCount > state.guestCount) fields.lastElementChild.remove();
+  for (let index = fields.childElementCount; index < state.guestCount; index++) {
+    const field = document.createElement('div');
+    field.className = 'field';
+    const input = document.createElement('input');
+    input.id = 'f-guest-' + (index + 1);
+    input.type = 'text';
+    input.autocapitalize = 'words';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.value = state.guestNames[index] || '';
+    input.addEventListener('input', () => {
+      state.guestNames[index] = input.value;
+      scheduleRender();
+    });
+    const label = document.createElement('label');
+    label.className = 'lab';
+    label.htmlFor = input.id;
+    label.textContent = 'Имя гостя ' + (index + 1);
+    field.append(label, input);
+    fields.append(field);
+  }
+}
+
 function bindUI(){
   el('f-name').addEventListener('input', e => { state.name = e.target.value; persist(); scheduleRender(); });
+  el('guest-options').addEventListener('change', e => {
+    state.guestCount = Number(e.target.value);
+    syncGuestNames();
+    scheduleRender();
+  });
   el('f-barcode').addEventListener('input', e => { state.barcode = e.target.value; persist(); scheduleRender(); });
   el('f-airport').addEventListener('input', e => { state.airport = e.target.value; persist(); scheduleRender(); });
 
@@ -1486,6 +1611,9 @@ function bindUI(){
     el('f-code').value = '';
     state.name = ''; state.barcode = '';
     el('f-name').value = ''; el('f-barcode').value = '';
+    state.guestCount = 0;
+    state.guestNames = [];
+    syncGuestNames();
     setQr(null); persist(); scheduleRender();
   });
 
@@ -1510,6 +1638,7 @@ function bindUI(){
 
 function applyStateToUI(){
   el('f-name').value = state.name || '';
+  syncGuestNames();
   el('f-barcode').value = state.barcode || '';
   el('f-airport').value = state.airport || '';
   el('t-now').setAttribute('aria-checked', String(state.startMode === 'now'));
@@ -1552,7 +1681,6 @@ async function init(){
   if (params.get('demo')) {
     state.name = 'DEMO TEST PASS';
     state.barcode = '8100019962852084';
-    state.showValidAt = false;
     applyStateToUI();
     try { setQr(await loadImage(DEMO_QR_SRC)); } catch (e) {}
   }
