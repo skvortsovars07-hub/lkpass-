@@ -77,13 +77,18 @@
   .lab,.time-format legend,.manual-fields legend{
     display:block;font-size:.875rem;font-weight:650;margin-bottom:6px;padding:0;
   }
-  input[type=text],input[type=date],select{
+  input[type=text],input[type=date],select,textarea{
     width:100%;min-width:0;height:48px;border:1px solid #bfcdda;border-radius:7px;
     background:var(--soft);padding:0 11px;
   }
   input[type=date]{min-inline-size:0}
   input::placeholder{color:#657485;opacity:1}
-  input:focus,select:focus{border-color:var(--accent);background:var(--paper)}
+  input:focus,select:focus,textarea:focus{border-color:var(--accent);background:var(--paper)}
+  #f-order{display:block;min-height:76px;padding:10px 11px;resize:vertical;font:inherit}
+  #f-order[aria-invalid=true]{border-color:#a62728}
+  #order-status[data-error]{color:#a62728}
+  #order-date-note{margin-top:12px}
+  #order-date-manual{margin-top:8px}
   .hint,.switch .sub,.note{font-size:.8125rem;color:var(--muted);margin-top:6px}
   .qr-row{display:flex;align-items:center;gap:12px}
   .qr-thumb{
@@ -295,6 +300,11 @@
     <section class="card" id="card-main">
       <h2>Данные прохода</h2>
       <div class="field">
+        <label class="lab" for="f-order">Вставить заказ из GPT</label>
+        <textarea id="f-order" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="order-status"></textarea>
+        <div class="hint" id="order-status" role="status">Вставьте строку заказа, затем загрузите QR.</div>
+      </div>
+      <div class="field">
         <label class="lab" for="f-name">Имя владельца</label>
         <input id="f-name" type="text" autocapitalize="words" autocomplete="off" spellcheck="false" placeholder="Как в билете">
       </div>
@@ -332,6 +342,7 @@
         <div class="qr-info" id="qr-info" style="display:none">
           <div class="hd" id="qr-info-hd">QR распознан</div>
           <div class="row" id="qi-name" style="display:none"></div>
+          <div class="hint" id="qi-order-warning" role="status" hidden></div>
           <div class="row" id="qi-code" style="display:none"></div>
           <div class="row" id="qi-dates" style="display:none"></div>
           <div class="raw" id="qi-raw"></div>
@@ -352,6 +363,7 @@
 
     <section class="card">
       <h2>Срок действия</h2>
+      <div id="order-date-settings">
       <div class="switch">
         <div>
           <div class="txt" id="now-label">Начало — сейчас</div>
@@ -383,6 +395,11 @@
           <label><input type="radio" name="time-format" value="12"><span>12 часов</span></label>
         </div>
       </fieldset>
+      </div>
+      <div id="order-date-note" hidden>
+        <div class="hint" id="order-airport-time"></div>
+        <button type="button" class="btn-ghost" id="order-date-manual">Настроить срок вручную</button>
+      </div>
       <div class="dates">
         <div class="date-box"><div class="k">Начало</div><div class="v" id="v-start">—</div></div>
         <div class="date-box"><div class="k">Окончание</div><div class="v" id="v-exp">—</div></div>
@@ -530,6 +547,7 @@ const state = {
   warrantyDays: 1,
   showValidAt: true,
   airport: '',
+  importedOrder: null,
   qrImg: null
 };
 
@@ -570,6 +588,15 @@ function getDates(){
   }
   const days = warrantyDays();
   return { start, exp: new Date(start.getTime() + days * DAY_MS) };
+}
+
+function getPassDates(){
+  if (state.importedOrder) return state.importedOrder.dates;
+  const { start, exp } = getDates();
+  return {
+    start: { label: fmtDate(start), localInput: toLocalInput(start) },
+    expiry: { label: fmtDate(exp), localInput: toLocalInput(exp) }
+  };
 }
 
 /* ---------- отрисовка ---------- */
@@ -789,14 +816,14 @@ const previewCanvas = document.getElementById('pass');
 let previewScale = 1;
 
 function buildData(){
-  const d = getDates();
+  const { start, expiry } = getPassDates();
   const airport = state.airport.trim();
   return {
     name: state.name.trim(),
     guestNames: state.guestNames.slice(0, state.guestCount).map(name => name.trim()).filter(Boolean),
     barcode: state.barcode.trim(),
-    start: fmtDate(d.start),
-    expiry: fmtDate(d.exp),
+    start: start.label,
+    expiry: expiry.label,
     validAt: state.showValidAt && Boolean(airport),
     airport
   };
@@ -910,9 +937,7 @@ async function makePngBlob(){
 /* ---------- сохранение ---------- */
 function fileName(ext) {
   const bc = String(state.barcode || '').replace(/\D/g, '');
-  const d = getDates().start;
-  const p2 = n => String(n).padStart(2, '0');
-  const stamp = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  const stamp = getPassDates().start.localInput.slice(0, 10);
   return 'LoungeKey_' + (bc || stamp) + '.' + ext;
 }
 
@@ -1021,10 +1046,21 @@ function renderGuarded() {
 }
 
 async function exportPass(kind) {
+  if (el('f-order').getAttribute('aria-invalid') === 'true') {
+    el('f-order').focus();
+    toast('Проверьте строку заказа перед сохранением');
+    return;
+  }
   if (!requireName()) return;
   try {
     setBusy(true, kind === 'pdf' ? 'Собираю PDF…' : 'Собираю PNG…');
     await loadPromise;
+    if (state.importedOrder && (!assets.qrCanvas || !state.barcode.trim())) {
+      setBusy(false);
+      el(assets.qrCanvas ? 'f-barcode' : 'btn-qr-file').focus();
+      toast(assets.qrCanvas ? 'Укажите номер прохода' : 'Загрузите QR для этого заказа');
+      return;
+    }
     const c = renderGuarded();
     if (assets.qrCanvas && !qrLooksDrawn(c)) {
       toast('QR не отрисовался, пробую ещё раз');
@@ -1116,14 +1152,13 @@ async function openFull() {
 const el = id => document.getElementById(id);
 
 function updateDateLabels(){
-  const d = getDates();
-  for (const [id, value] of [['v-start', d.start], ['v-exp', d.exp]]) {
-    const formatted = fmtDate(value);
-    const separator = formatted.indexOf(' ');
+  const { start, expiry } = getPassDates();
+  for (const [id, value] of [['v-start', start], ['v-exp', expiry]]) {
+    const separator = value.label.indexOf(' ');
     const time = document.createElement('time');
-    time.dateTime = toLocalInput(value);
-    time.textContent = formatted.slice(separator + 1);
-    el(id).replaceChildren(formatted.slice(0, separator) + ' ', time);
+    time.dateTime = value.localInput;
+    time.textContent = value.label.slice(separator + 1);
+    el(id).replaceChildren(value.label.slice(0, separator) + ' ', time);
   }
   syncWarrantyUI();
 }
@@ -1259,11 +1294,25 @@ function setQr(item){
 /* ---------- распознавание QR ---------- */
 let qrParsed = null;
 let loadPromise = Promise.resolve();
+let qrLoadId = 0;
 const lastAuto = { barcode: '' };
 
 function queueFile(file){
   if (!file) return;
-  loadPromise = loadFile(file).catch(e => { console.warn(e); });
+  if (state.importedOrder) {
+    clearQr();
+    lastAuto.barcode = '';
+    state.barcode = '';
+    el('f-barcode').value = '';
+  }
+  loadPromise = loadFile(file, ++qrLoadId).catch(e => { console.warn(e); });
+}
+
+function clearQr(){
+  qrLoadId++;
+  loadPromise = Promise.resolve();
+  clearQrInfo();
+  setQr(null);
 }
 
 function decodeImage(img){
@@ -1390,10 +1439,13 @@ function setInfoRow(id, label, value){
 function showQrInfo(parsed, source){
   const box = el('qr-info');
   box.style.display = '';
-  el('qi-name-apply').hidden = !parsed?.name;
+  el('qi-name-apply').hidden = !parsed?.name || Boolean(state.importedOrder);
+  updateQrOrderWarning(parsed);
   if (!parsed) {
     box.classList.add('qr-warn');
-    el('qr-info-hd').textContent = 'QR не распознан — вставлена картинка целиком';
+    el('qr-info-hd').textContent = state.importedOrder
+      ? 'QR не распознан. Загрузите более чёткое изображение.'
+      : 'QR не распознан — вставлена картинка целиком';
     el('qi-name').style.display = 'none';
     el('qi-code').style.display = 'none';
     el('qi-dates').style.display = 'none';
@@ -1409,7 +1461,7 @@ function showQrInfo(parsed, source){
   updateQrDateLabel(parsed);
   el('qi-raw').textContent = 'Данные кода: ' + parsed.raw;
   el('qi-apply').style.display = parsed.barcode ? '' : 'none';
-  el('qi-dates-apply').style.display = parsed.start ? '' : 'none';
+  el('qi-dates-apply').style.display = parsed.start && !state.importedOrder ? '' : 'none';
 }
 
 function clearQrInfo(){
@@ -1419,6 +1471,16 @@ function clearQrInfo(){
 
 function updateQrDateLabel(parsed){
   setInfoRow('qi-dates', 'В коде', parsed?.start ? fmtDate(parsed.start) + ' → ' + fmtDate(parsed.exp) : '');
+}
+
+function updateQrOrderWarning(parsed){
+  const normalize = name => name.normalize('NFKC').toLowerCase()
+    .replace(/^(mr|mrs|ms|miss|dr)\.?\s+/, '').replace(/[^\p{L}\p{M}]+/gu, ' ').trim();
+  const mismatch = state.importedOrder && parsed?.name &&
+    normalize(parsed.name) !== normalize(state.name);
+  const warning = el('qi-order-warning');
+  warning.hidden = !mismatch;
+  warning.textContent = mismatch ? 'Имя в QR отличается от имени в заказе. Проверьте карточку.' : '';
 }
 
 function applyParsed(force){
@@ -1433,17 +1495,25 @@ function applyParsed(force){
   scheduleRender();
 }
 
-async function loadFile(file){
-  if (!file) return;
+async function loadFile(file, loadId){
+  if (!file || loadId !== qrLoadId) return;
   if (!/^image\//.test(file.type) && !/\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file.name)) {
     alert('Нужен файл изображения (PNG или JPG).');
     return;
   }
   let img;
-  try { img = await loadImage(URL.createObjectURL(file)); }
-  catch (e) { alert('Не удалось открыть изображение. Попробуйте PNG или JPG.'); return; }
-  // Safari декодирует лениво — ждём реальные пиксели, иначе canvas получится пустым
-  if (img.decode) { try { await img.decode(); } catch (e) {} }
+  const url = URL.createObjectURL(file);
+  try {
+    img = await loadImage(url);
+    // Safari декодирует лениво — ждём реальные пиксели.
+    if (img.decode) { try { await img.decode(); } catch (e) {} }
+  } catch (e) {
+    if (loadId === qrLoadId) alert('Не удалось открыть изображение. Попробуйте PNG или JPG.');
+    return;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  if (loadId !== qrLoadId) return;
 
   const res = decodeImage(img);
   if (res) {
@@ -1453,8 +1523,9 @@ async function loadFile(file){
     applyParsed(false);
   } else {
     qrParsed = null;
-    setQr(img);
     showQrInfo(null);
+    if (state.importedOrder) return;
+    setQr(img);
     const m = (file.name || '').match(/\d{12,20}/);
     if (m && !el('f-barcode').value.trim()) {
       el('f-barcode').value = m[0];
@@ -1479,7 +1550,6 @@ function syncGuestNames(){
     input.autocapitalize = 'words';
     input.autocomplete = 'off';
     input.spellcheck = false;
-    input.value = state.guestNames[index] || '';
     input.addEventListener('input', () => {
       state.guestNames[index] = input.value;
       scheduleRender();
@@ -1491,10 +1561,86 @@ function syncGuestNames(){
     field.append(label, input);
     fields.append(field);
   }
+  for (const [index, input] of Array.from(fields.querySelectorAll('input')).entries()) {
+    input.value = state.guestNames[index] || '';
+  }
+}
+
+/* ---------- импорт заказа ---------- */
+function parseOrderDate(value, label){
+  const m = typeof value === 'string' &&
+    /^(\d{1,2})-([A-Z][a-z]{2})-(\d{4}) (\d{1,2}):([0-5]\d) (AM|PM)$/.exec(value.trim());
+  if (!m) throw new Error(label + ': ожидается дата в формате 10-Dec-2026 10:25 PM.');
+  const [, day, month, year, hour, minute, period] = m;
+  const monthIndex = MON.indexOf(month);
+  const validDay = new Date(Date.UTC(+year, monthIndex, +day)).getUTCMonth() === monthIndex;
+  if (!validDay || +year < 1000 || +hour < 1 || +hour > 12) {
+    throw new Error(label + ': проверьте дату и время.');
+  }
+  const hours = +hour % 12 + (period === 'PM' ? 12 : 0);
+  const localInput = year + '-' + padTime(monthIndex + 1) + '-' + padTime(+day) +
+    'T' + padTime(hours) + ':' + minute;
+  return { label: value.trim(), localInput };
+}
+
+function parseOrder(text){
+  let order;
+  try {
+    order = JSON.parse(text.replace(/^\x60{3}(?:json)?\s+([\s\S]*?)\s*\x60{3}$/i, '$1'));
+  } catch (e) {
+    throw new Error('Вставьте строку JSON целиком.');
+  }
+  if (!order || typeof order !== 'object' || Array.isArray(order)) {
+    throw new Error('Вставьте строку заказа из GPT.');
+  }
+  if (typeof order.error === 'string' && order.error.trim()) throw new Error(order.error.trim());
+  const field = value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  const airportCode = field(order.airportCode).toUpperCase();
+  const airportName = field(order.airportName);
+  const holder = field(order.holder);
+  const guests = Array.isArray(order.guests) ? order.guests.map(field) : null;
+  if (!/^[A-Z]{3}$/.test(airportCode) || !airportName || !holder) {
+    throw new Error('Нужны код и название аэропорта, а также имя основного пассажира.');
+  }
+  if (!guests || guests.length > 9 || guests.some(name => !name)) {
+    throw new Error('Укажите список гостей. Шаблон поддерживает до 9 гостей.');
+  }
+  const start = parseOrderDate(order.start, 'Начало');
+  const expiry = parseOrderDate(order.expiry, 'Окончание');
+  if (expiry.localInput <= start.localInput) throw new Error('Окончание должно быть позже начала.');
+  const key = JSON.stringify([airportCode, airportName, holder, guests]).toLowerCase();
+  return { airportCode, airportName, holder, guests, dates: { start, expiry }, key };
+}
+
+function showOrderStatus(message, invalid = false){
+  el('f-order').setAttribute('aria-invalid', String(invalid));
+  el('order-status').toggleAttribute('data-error', invalid);
+  el('order-status').textContent = message;
+}
+
+function syncOrderDateMode(){
+  const order = state.importedOrder;
+  el('order-date-settings').hidden = Boolean(order);
+  el('order-date-note').hidden = !order;
+  el('order-airport-time').textContent = order ? 'Время из заказа, местное для ' + order.airportCode + ' (AM/PM).' : '';
+  el('manual-wrap').style.display = !order && state.startMode === 'manual' ? '' : 'none';
+  updateDateLabels();
+}
+
+function clearOrder(){
+  state.importedOrder = null;
+  el('f-order').value = '';
+  showOrderStatus('Вставьте строку заказа, затем загрузите QR.');
+  syncOrderDateMode();
 }
 
 function bindUI(){
-  el('f-name').addEventListener('input', e => { state.name = e.target.value; persist(); scheduleRender(); });
+  el('f-name').addEventListener('input', e => {
+    state.name = e.target.value;
+    updateQrOrderWarning(qrParsed);
+    persist();
+    scheduleRender();
+  });
   el('guest-options').addEventListener('change', e => {
     state.guestCount = Number(e.target.value);
     syncGuestNames();
@@ -1557,10 +1703,7 @@ function bindUI(){
   el('btn-qr-cam').addEventListener('click', () => el('file-cam').click());
   el('file-qr').addEventListener('change', e => { queueFile(e.target.files[0]); e.target.value = ''; });
   el('file-cam').addEventListener('change', e => { queueFile(e.target.files[0]); e.target.value = ''; });
-  el('btn-qr-clear').addEventListener('click', () => {
-    clearQrInfo();
-    setQr(null);
-  });
+  el('btn-qr-clear').addEventListener('click', clearQr);
 
   el('qi-name-apply').addEventListener('click', () => {
     if (!qrParsed?.name) return;
@@ -1592,6 +1735,46 @@ function bindUI(){
 
   let codeTimer = 0;
   let textParsed = null;
+  function clearPassCode(){
+    clearTimeout(codeTimer);
+    textParsed = null;
+    state.barcode = '';
+    lastAuto.barcode = '';
+    el('f-barcode').value = '';
+    el('f-code').value = '';
+    clearQr();
+  }
+
+  el('f-order').addEventListener('input', e => {
+    const text = e.target.value.trim();
+    if (!text) {
+      showOrderStatus(state.importedOrder ? 'Применён последний заказ.' : 'Вставьте строку заказа, затем загрузите QR.');
+      return;
+    }
+    let order;
+    try { order = parseOrder(text); }
+    catch (error) { showOrderStatus(error.message, true); return; }
+    if (order.key !== state.importedOrder?.key) clearPassCode();
+    state.importedOrder = order;
+    state.name = order.holder;
+    state.guestNames = order.guests.slice();
+    state.guestCount = order.guests.length;
+    state.airport = order.airportName;
+    state.showValidAt = true;
+    applyStateToUI();
+    updateQrOrderWarning(qrParsed);
+    showOrderStatus('Заказ заполнен. Проверьте данные и скачайте PDF после загрузки QR.');
+    scheduleRender();
+  });
+  el('order-date-manual').addEventListener('click', () => {
+    clearOrder();
+    el('qi-name-apply').hidden = !qrParsed?.name;
+    el('qi-dates-apply').style.display = qrParsed?.start ? '' : 'none';
+    updateQrOrderWarning(qrParsed);
+    el('t-now').focus();
+    scheduleRender();
+  });
+
   el('f-code').addEventListener('input', e => {
     const v = e.target.value.trim();
     clearTimeout(codeTimer);
@@ -1606,15 +1789,15 @@ function bindUI(){
   });
 
   el('btn-reset').addEventListener('click', () => {
-    clearTimeout(codeTimer);
-    clearQrInfo();
-    el('f-code').value = '';
-    state.name = ''; state.barcode = '';
-    el('f-name').value = ''; el('f-barcode').value = '';
+    clearPassCode();
+    if (state.importedOrder) state.airport = '';
+    clearOrder();
+    state.name = '';
     state.guestCount = 0;
     state.guestNames = [];
-    syncGuestNames();
-    setQr(null); persist(); scheduleRender();
+    applyStateToUI();
+    persist();
+    scheduleRender();
   });
 
   window.addEventListener('paste', e => {
@@ -1642,12 +1825,11 @@ function applyStateToUI(){
   el('f-barcode').value = state.barcode || '';
   el('f-airport').value = state.airport || '';
   el('t-now').setAttribute('aria-checked', String(state.startMode === 'now'));
-  el('manual-wrap').style.display = state.startMode === 'manual' ? '' : 'none';
   el('t-valid').setAttribute('aria-checked', String(state.showValidAt));
   el('valid-wrap').style.display = state.showValidAt ? '' : 'none';
   document.querySelector('input[name="time-format"][value="' + state.timeFormat + '"]').checked = true;
   syncManualStart();
-  syncWarrantyUI();
+  syncOrderDateMode();
 }
 
 /* ---------- старт ---------- */
@@ -1691,7 +1873,9 @@ async function init(){
 
   const qf = params.get('qrfile');
   if (qf) {
-    loadPromise = fetch(qf).then(r => r.blob()).then(b => loadFile(new File([b], qf.split('/').pop(), { type: b.type }))).catch(() => {});
+    const loadId = ++qrLoadId;
+    loadPromise = fetch(qf).then(r => r.blob())
+      .then(b => loadFile(new File([b], qf.split('/').pop(), { type: b.type }), loadId)).catch(() => {});
   }
 
   if (params.get('probe')) {
