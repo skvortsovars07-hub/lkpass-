@@ -301,7 +301,7 @@
       <h2>Данные прохода</h2>
       <div class="field">
         <label class="lab" for="f-order">Вставить заказ из GPT</label>
-        <textarea id="f-order" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="order-status"></textarea>
+        <textarea id="f-order" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" aria-describedby="order-status"></textarea>
         <div class="hint" id="order-status" role="status">Вставьте строку заказа, затем загрузите QR.</div>
       </div>
       <div class="field">
@@ -1584,11 +1584,16 @@ function parseOrderDate(value, label){
 }
 
 function parseOrder(text){
+  const json = text.replace(/^\x60{3}(?:json)?\s+([\s\S]*?)\s*\x60{3}$/i, '$1');
   let order;
   try {
-    order = JSON.parse(text.replace(/^\x60{3}(?:json)?\s+([\s\S]*?)\s*\x60{3}$/i, '$1'));
+    order = JSON.parse(json);
   } catch (e) {
-    throw new Error('Вставьте строку JSON целиком.');
+    // При копировании форматированного текста кавычки могут измениться, а [] исчезнуть.
+    const repaired = json.replace(/[“”„‟]/g, '"')
+      .replace(/([,{]\s*"guests"\s*:\s*)(?=[,}])/g, '$1[]');
+    try { order = JSON.parse(repaired); }
+    catch (e) { throw new Error('Вставьте строку JSON целиком. В чате GPT используйте «Копировать».'); }
   }
   if (!order || typeof order !== 'object' || Array.isArray(order)) {
     throw new Error('Вставьте строку заказа из GPT.');
